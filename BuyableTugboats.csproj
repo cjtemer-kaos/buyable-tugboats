@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <Import Project="$([System.IO.Path]::Combine('$(CarbonRoot)','Carbon.targets'))"
+          Condition="'$(CarbonRoot)' != ''" />
+  <Import Project="E:\RustModding\Carbon Server\server\Carbon.targets"
+          Condition="'$(CarbonRoot)' == ''" />
+
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>BuyableTugboats</AssemblyName>
+    <RootNamespace>Oxide.Plugins</RootNamespace>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- Carbon referencia TODOS los DLL del server: los MSB3277 son ruido conocido -->
+    <MSBuildWarningsAsMessages>MSB3277;MSB3106</MSBuildWarningsAsMessages>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,9 @@
+﻿# Build
+bin/
+obj/
+*.dll
+*.pdb
+*.user
+
+# Logs
+*.log
