@@ -1,9 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <Import Project="$([System.IO.Path]::Combine('$(CarbonRoot)','Carbon.targets'))"
-          Condition="'$(CarbonRoot)' != ''" />
-  <Import Project="E:\RustModding\Carbon Server\server\Carbon.targets"
-          Condition="'$(CarbonRoot)' == ''" />
+  <!--
+    Carbon.targets aporta las referencias del juego (Assembly-CSharp y compania).
+    No se hardcodea ninguna ruta: se pasa por parametro.
+
+      dotnet build -p:CarbonRoot="<ruta al server Carbon que contiene Carbon.targets>"
+
+    build.ps1 lo hace automatico. Si no se define CarbonRoot, no se importa nada y el
+    build falla por falta de referencias (a proposito: mejor fallar claro que compilar
+    contra una version equivocada del juego).
+  -->
+  <Import Project="$(CarbonRoot)\Carbon.targets"
+          Condition="'$(CarbonRoot)' != '' And Exists('$(CarbonRoot)\Carbon.targets')" />
 
   <PropertyGroup>
     <OutputType>Library</OutputType>
