@@ -30,51 +30,73 @@ Un solo archivo: `BuyableTugboats.cs` (~135 KB, ~2900 líneas). Sin dependencias
 
 Este repo contiene **solo el plugin**. Los servidores de prueba viven afuera.
 
+**El motor de referencia es Oxide** (es el que usan los servidores reales). Carbon se mantiene
+compatible y se verifica también, pero el camino principal es Oxide.
+
 ### Estructura esperada
 
 ```
 <algo>\Plugin Dev\                 ← este repo
     build.ps1
     BuyableTugboats.cs
-    BuyableTugboats.csproj
+    BuyableTugboats.csproj          (solo para Carbon)
     README.md
     CLAUDE.md
-<algo>\Carbon Server (live)\server\   ← servidor Carbon con carbon\plugins
-<algo>\Oxide Server (test)\server\    ← servidor Oxide con oxide\plugins
+<algo>\Oxide Server (test)\server\    ← server Oxide: oxide\plugins + RustDedicated_Data\Managed
+<algo>\Carbon Server (live)\server\   ← server Carbon: carbon\plugins + Carbon.targets
 ```
 
-Las rutas de los servidores **no están en el código**: `build.ps1` las resuelve relativas al
-script (un nivel arriba) o las toma de:
+Las rutas **no están en el código**. `build.ps1` las toma de parámetros o variables de entorno:
 
 | Variable de entorno | Uso |
 |---|---|
-| `CARBON_STAGING_SERVER` | ruta al `server` de Carbon staging |
-| `CARBON_LIVE_SERVER` | ruta al `server` de Carbon live |
+| `OXIDE_SERVER` | carpeta `server` del server Oxide |
+| `CARBON_LIVE_SERVER` | carpeta `server` del server Carbon |
 
-### Compilar y desplegar
+### Compilar y desplegar (Oxide — el principal)
 
 ```powershell
-# definir una vez (o pasar -LiveServer / -StagingServer en cada llamada)
-$env:CARBON_LIVE_SERVER = "<ruta al server Carbon>"
+# definir una vez
+$env:OXIDE_SERVER = "<ruta al server Oxide>"
 
-.\build.ps1 -Plugin BuyableTugboats -Target live
+# compila contra las DLLs de Oxide y copia el .cs a oxide\plugins
+.\build.ps1 -Engine oxide
 
 # o indicando el server a mano
-.\build.ps1 -Plugin BuyableTugboats -LiveServer "<ruta al server>"
+.\build.ps1 -Engine oxide -OxideServer "<ruta al server>"
+
+# solo verificar que compila, sin desplegar
+.\build.ps1 -Engine oxide -OxideServer "<ruta>" -CompileOnly
 ```
 
-El script compila con `dotnet` (control de errores) y copia el `.cs` a `carbon\plugins`.
-Carbon lo recompila en caliente.
+Después:
+```
+oxide.reload BuyableTugboats
+```
 
-Para **Oxide** el deploy es manual: copiar el `.cs` a `oxide\plugins` y recargar.
+El script genera un `.csproj` temporal en `obj\oxide-build\` con las referencias correctas
+(`Oxide.Core`, `Oxide.Rust`, `Oxide.References` + las DLLs del juego, **sin**
+`Newtonsoft.Json` porque viene dentro de `Oxide.References`).
+
+### Compilar y desplegar (Carbon)
+
+```powershell
+$env:CARBON_LIVE_SERVER = "<ruta al server Carbon>"
+.\build.ps1 -Engine carbon
+c.reload BuyableTugboats
+```
+
+### Los dos a la vez
+
+```powershell
+.\build.ps1 -Engine both -OxideServer "<ruta oxide>" -CarbonServer "<ruta carbon>"
+```
 
 ### Recargar y ver logs
 
 ```powershell
-# Carbon
-c.reload BuyableTugboats
-# Oxide
-oxide.reload BuyableTugboats
+oxide.reload BuyableTugboats    # Oxide
+c.reload BuyableTugboats        # Carbon
 ```
 
 Un comando RCON sin salida **no responde** (timeout = se ejecutó bien).
@@ -243,12 +265,12 @@ decay, combustible, idioma, permisos, HUD.
 ## Antes de commitear
 
 ```powershell
-# compilar (debe dar 0 Errores)
-.\build.ps1 -Plugin BuyableTugboats -Target live
+# compilar contra Oxide (debe dar 0 Errores)
+.\build.ps1 -Engine oxide -OxideServer "<ruta>" -CompileOnly
 
-# verificar que carga
-c.plugins     # Carbon
-oxide.plugins # Oxide
+# verificar que carga en el server
+oxide.plugins     # Oxide
+c.plugins         # Carbon
 ```
 
 El repo es **público**: no commitear configs con credenciales, logs, ni `bin/`/`obj/`

@@ -1,72 +1,113 @@
 param(
-    [ValidateSet('staging', 'live', 'both')]
-    [string]$Target = 'live',
+    [ValidateSet('oxide', 'carbon', 'both')]
+    [string]$Engine = 'oxide',
 
     [string]$Plugin = 'BuyableTugboats',
 
-    # Rutas de los servers Carbon. Si no se pasan, se toman de variables de entorno.
-    [string]$StagingServer = $env:CARBON_STAGING_SERVER,
-    [string]$LiveServer    = $env:CARBON_LIVE_SERVER
+    # Carpeta 'server' del server Oxide (la que contiene oxide\plugins y
+    # RustDedicated_Data\Managed). Se puede pasar o definir por variable de entorno.
+    [string]$OxideServer = $env:OXIDE_SERVER,
+
+    # Carpeta 'server' del server Carbon (la que contiene Carbon.targets y carbon\plugins).
+    [string]$CarbonServer = $env:CARBON_LIVE_SERVER,
+
+    # Solo compilar, sin copiar al server
+    [switch]$CompileOnly
 )
 
 $ErrorActionPreference = 'Stop'
 
-# Raiz del repo (donde viven el .cs y el .csproj)
 $raiz = $PSScriptRoot
 if (-not $raiz) { $raiz = (Get-Location).Path }
 
 $cs   = Join-Path $raiz "$Plugin.cs"
 $proj = Join-Path $raiz "$Plugin.csproj"
 
-if (-not (Test-Path $cs))   { throw "no encuentro el fuente: $cs" }
-if (-not (Test-Path $proj)) { throw "no encuentro el proyecto: $proj" }
+if (-not (Test-Path $cs)) { throw "no encuentro el fuente: $cs" }
 
-$instances = @{}
-if ($StagingServer) { $instances['staging'] = $StagingServer }
-if ($LiveServer)    { $instances['live']    = $LiveServer }
+# ---------------------------------------------------------------------------
+# OXIDE
+# ---------------------------------------------------------------------------
+function Build-Oxide([string]$server) {
+    if (-not $server) { throw "Oxide: falta la ruta del server (-OxideServer o `$env:OXIDE_SERVER)" }
 
-if ($instances.Count -eq 0) {
-    throw @"
-No hay server configurado.
+    $man = Join-Path $server 'RustDedicated_Data\Managed'
+    if (-not (Test-Path $man)) { throw "Oxide: no encuentro $man" }
 
-  Definí la variable de entorno CARBON_LIVE_SERVER apuntando a la carpeta 'server'
-  del server Carbon (la que contiene Carbon.targets y carbon\plugins), o pasala:
+    # Todas las DLLs del juego + Oxide, menos Carbon y Newtonsoft (viene en Oxide.References)
+    $dlls = Get-ChildItem $man -Filter '*.dll' |
+            Where-Object { $_.Name -notmatch '^(Carbon|Newtonsoft\.Json)' }
 
-    .\build.ps1 -LiveServer "<ruta al server>"
+    if (-not ($dlls | Where-Object { $_.Name -eq 'Oxide.Core.dll' })) {
+        throw "Oxide: no encuentro Oxide.Core.dll en $man (¿el server tiene Oxide instalado?)"
+    }
+
+    $refs = ($dlls | ForEach-Object {
+        '    <Reference Include="' + [System.IO.Path]::GetFileNameWithoutExtension($_.Name) + '">' +
+        '<HintPath>' + $_.FullName + '</HintPath><Private>false</Private></Reference>'
+    }) -join "`n"
+
+    $tmpProj = Join-Path $raiz "obj\oxide-build\$Plugin.csproj"
+    New-Item -ItemType Directory -Force -Path (Split-Path $tmpProj) | Out-Null
+
+    $xml = @"
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>$Plugin</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>false</GenerateBindingRedirectsOutputType>
+    <NoWarn>MSB3277;MSB3245;CS0618;CS0108;CS0114;CS1701;CS1702</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$cs" />
+$refs
+  </ItemGroup>
+</Project>
 "@
+    [System.IO.File]::WriteAllText($tmpProj, $xml, (New-Object System.Text.UTF8Encoding($false)))
+
+    Write-Host "== compilando $Plugin contra Oxide ==" -ForegroundColor Cyan
+    & dotnet build $tmpProj -c Release -v minimal --nologo
+    if ($LASTEXITCODE -ne 0) { throw "Oxide: fallo la compilacion" }
+
+    if ($CompileOnly) { Write-Host "Oxide: solo compilacion, no se copia" -ForegroundColor DarkGray; return }
+
+    $plugins = Join-Path $server 'oxide\plugins'
+    New-Item -ItemType Directory -Force -Path $plugins | Out-Null
+    Copy-Item $cs $plugins -Force
+    Write-Host "Oxide: $Plugin.cs -> $plugins" -ForegroundColor Green
+    Write-Host "  recargar con:  oxide.reload $Plugin" -ForegroundColor DarkGray
 }
 
-$destinos = if ($Target -eq 'both') { @('staging', 'live') } else { @($Target) }
+# ---------------------------------------------------------------------------
+# CARBON
+# ---------------------------------------------------------------------------
+function Build-Carbon([string]$server) {
+    if (-not $server) { throw "Carbon: falta la ruta del server (-CarbonServer o `$env:CARBON_LIVE_SERVER)" }
+    if (-not (Test-Path (Join-Path $server 'Carbon.targets'))) { throw "Carbon: falta Carbon.targets en $server" }
+    if (-not (Test-Path $proj)) { throw "Carbon: no encuentro $proj" }
 
-foreach ($nombre in $destinos) {
-    $server = $instances[$nombre]
-    if (-not $server) {
-        Write-Warning "[$nombre] no configurado - se saltea"
-        continue
-    }
-    if (-not (Test-Path (Join-Path $server 'Carbon.targets'))) {
-        Write-Warning "[$nombre] falta Carbon.targets en $server - se saltea"
-        continue
-    }
-
-    Write-Host "== compilando $Plugin para $nombre ==" -ForegroundColor Cyan
+    Write-Host "== compilando $Plugin contra Carbon ==" -ForegroundColor Cyan
     & dotnet build $proj -c Debug "-p:CarbonRoot=$server" -v minimal
-    if ($LASTEXITCODE -ne 0) { throw "fallo la compilacion para $nombre" }
+    if ($LASTEXITCODE -ne 0) { throw "Carbon: fallo la compilacion" }
 
-    $dll = Join-Path $raiz "bin\Debug\$Plugin.dll"
-    if (-not (Test-Path $dll)) { throw "no se genero $dll" }
+    if ($CompileOnly) { Write-Host "Carbon: solo compilacion, no se copia" -ForegroundColor DarkGray; return }
 
     $plugins = Join-Path $server 'carbon\plugins'
     New-Item -ItemType Directory -Force -Path $plugins | Out-Null
-
-    # Carbon compila los .cs en caliente y NO carga los .dll: el build con dotnet es
-    # solo control de errores, lo que se despliega es el fuente.
     Copy-Item $cs $plugins -Force
     Remove-Item (Join-Path $plugins "$Plugin.dll") -Force -ErrorAction SilentlyContinue
-
-    $kb = [math]::Round((Get-Item $dll).Length / 1KB, 1)
-    Write-Host "[$nombre] $Plugin.cs -> $plugins (compilado OK, $kb KB el dll de control)" -ForegroundColor Green
+    Write-Host "Carbon: $Plugin.cs -> $plugins" -ForegroundColor Green
+    Write-Host "  recargar con:  c.reload $Plugin" -ForegroundColor DarkGray
 }
 
-Write-Host ""
-Write-Host "Carbon recarga en caliente: si el server esta corriendo, el plugin se aplica solo." -ForegroundColor DarkGray
+# ---------------------------------------------------------------------------
+
+switch ($Engine) {
+    'oxide'  { Build-Oxide  $OxideServer }
+    'carbon' { Build-Carbon $CarbonServer }
+    'both'   { Build-Oxide $OxideServer; Build-Carbon $CarbonServer }
+}
