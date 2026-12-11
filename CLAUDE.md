@@ -33,13 +33,12 @@ Este repo contiene **solo el plugin**. Los servidores de prueba viven afuera.
 ### Estructura esperada
 
 ```
-<algo>\Plugin Dev\                 ← este repo (o la carpeta que lo contenga)
+<algo>\Plugin Dev\                 ← este repo
     build.ps1
-    BuyableTugboats\
-        BuyableTugboats.cs
-        BuyableTugboats.csproj
-        README.md
-        CLAUDE.md
+    BuyableTugboats.cs
+    BuyableTugboats.csproj
+    README.md
+    CLAUDE.md
 <algo>\Carbon Server (live)\server\   ← servidor Carbon con carbon\plugins
 <algo>\Oxide Server (test)\server\    ← servidor Oxide con oxide\plugins
 ```
@@ -55,7 +54,9 @@ script (un nivel arriba) o las toma de:
 ### Compilar y desplegar
 
 ```powershell
-# desde la carpeta que contiene build.ps1
+# definir una vez (o pasar -LiveServer / -StagingServer en cada llamada)
+$env:CARBON_LIVE_SERVER = "<ruta al server Carbon>"
+
 .\build.ps1 -Plugin BuyableTugboats -Target live
 
 # o indicando el server a mano
